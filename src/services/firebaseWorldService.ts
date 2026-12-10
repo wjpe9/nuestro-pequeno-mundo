@@ -48,9 +48,38 @@ function clampString(value: string | undefined | null, maxLen: number, fallback 
   return raw.slice(0, maxLen);
 }
 
+function clampRequiredString(
+  value: string | undefined | null,
+  maxLen: number,
+  fallback: string
+): string {
+  const raw = typeof value === 'string' && value.trim().length > 0 ? value : fallback;
+  return raw.slice(0, maxLen);
+}
+
 function clampDateString(value: string | undefined | null): string {
   const raw = typeof value === 'string' ? value.trim() : '';
   return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : '';
+}
+
+function stripUndefined<T extends object>(obj: T): T {
+  return Object.fromEntries(
+    Object.entries(obj as Record<string, unknown>).filter(([, v]) => v !== undefined)
+  ) as T;
+}
+
+async function ensureFreshVerifiedToken(): Promise<void> {
+  const current = auth.currentUser;
+  if (!current) return;
+  try {
+    const tokenResult = await current.getIdTokenResult();
+    if (tokenResult.claims.email_verified !== true) {
+      await current.reload();
+      await current.getIdToken(true);
+    }
+  } catch {
+    await current.getIdToken(true).catch(() => undefined);
+  }
 }
 
 function toIsoTimestamp(value: unknown, fallback: string): string {
@@ -312,30 +341,32 @@ export function subscribeWorldFromFirestore(
 }
 
 export async function saveWorldToFirestore(data: WorldData, ownerUid: string): Promise<void> {
+  await ensureFreshVerifiedToken();
+
   const mainPayload = {
     worldId: WORLD_DOC_ID,
     ownerUid,
-    coupleNames: clampString(data.coupleNames, 120, 'Nosotros'),
-    partnerName: clampString(data.partnerName, 80, 'Mi amor'),
-    creatorName: clampString(data.creatorName, 80, 'Yo'),
+    coupleNames: clampRequiredString(data.coupleNames, 120, 'Nosotros'),
+    partnerName: clampRequiredString(data.partnerName, 80, 'Mi amor'),
+    creatorName: clampRequiredString(data.creatorName, 80, 'Yo'),
     relationshipStartDate: clampDateString(data.relationshipStartDate),
     couplePasscode: clampString(data.couplePasscode, 60, ''),
     introSettings: {
       eyebrow: clampString(data.introSettings.eyebrow, 120, ''),
-      title: clampString(data.introSettings.title, 200, 'Nuestro Pequeño Mundo'),
+      title: clampRequiredString(data.introSettings.title, 200, 'Nuestro Pequeño Mundo'),
       subtitle: clampString(data.introSettings.subtitle, 500, ''),
       mysteryQuote: clampString(data.introSettings.mysteryQuote, 400, ''),
-      buttonLabel: clampString(data.introSettings.buttonLabel, 80, 'Entrar'),
+      buttonLabel: clampRequiredString(data.introSettings.buttonLabel, 80, 'Entrar'),
       heroImageUrl: clampString(data.introSettings.heroImageUrl, 350000, ''),
     },
     finalSurprise: {
-      title: clampString(data.finalSurprise.title, 200, 'Sorpresa'),
+      title: clampRequiredString(data.finalSurprise.title, 200, 'Sorpresa'),
       subtitle: clampString(data.finalSurprise.subtitle, 300, ''),
       message: clampString(data.finalSurprise.message, 2000, ''),
       imageUrl: clampString(data.finalSurprise.imageUrl, 350000, ''),
     },
     themeSettings: {
-      activeThemeId: clampString(data.themeSettings.activeThemeId, 40, 'christmas'),
+      activeThemeId: clampRequiredString(data.themeSettings.activeThemeId, 40, 'christmas'),
       animationsEnabled: Boolean(data.themeSettings.animationsEnabled),
       animationIntensity: data.themeSettings.animationIntensity === 'suave' ? 'suave' : 'normal',
       snowDensity: Math.min(120, Math.max(10, Math.round(Number(data.themeSettings.snowDensity) || 55))),
@@ -375,11 +406,11 @@ export async function saveWorldToFirestore(data: WorldData, ownerUid: string): P
   const catalogPayload = {
     worldId: WORLD_DOC_ID,
     ownerUid,
-    importantDates: data.importantDates.slice(0, 40),
-    letters: data.letters.slice(0, 40),
-    plans: data.plans.slice(0, 50),
-    surpriseMessages: data.surpriseMessages.slice(0, 40),
-    rouletteOptions: data.rouletteOptions.slice(0, 30),
+    importantDates: data.importantDates.slice(0, 40).map(stripUndefined),
+    letters: data.letters.slice(0, 40).map(stripUndefined),
+    plans: data.plans.slice(0, 50).map(stripUndefined),
+    surpriseMessages: data.surpriseMessages.slice(0, 40).map(stripUndefined),
+    rouletteOptions: data.rouletteOptions.slice(0, 30).map(stripUndefined),
     updatedAt: serverTimestamp(),
   };
   batch.set(doc(db, 'worlds', WORLD_DOC_ID, 'sections', 'catalog'), catalogPayload);
@@ -393,7 +424,7 @@ export async function saveWorldToFirestore(data: WorldData, ownerUid: string): P
       worldId: WORLD_DOC_ID,
       ownerUid,
       order: idx,
-      title: clampString(mem.title, 140, 'Recuerdo'),
+      title: clampRequiredString(mem.title, 140, 'Recuerdo'),
       date: clampString(mem.date, 40, ''),
       category,
       description: clampString(mem.description, 1200, ''),
@@ -414,7 +445,7 @@ export async function saveWorldToFirestore(data: WorldData, ownerUid: string): P
     nextQuestionIds.add(docId);
     const cleanOptions = (Array.isArray(q.options) ? q.options : ['Opción A', 'Opción B'])
       .slice(0, 6)
-      .map((opt) => clampString(opt, 160, 'Opción'));
+      .map((opt) => clampRequiredString(opt, 160, 'Opción'));
     while (cleanOptions.length < 2) {
       cleanOptions.push('Opción');
     }
@@ -426,7 +457,7 @@ export async function saveWorldToFirestore(data: WorldData, ownerUid: string): P
       worldId: WORLD_DOC_ID,
       ownerUid,
       order: idx,
-      prompt: clampString(q.prompt, 400, 'Pregunta'),
+      prompt: clampRequiredString(q.prompt, 400, 'Pregunta'),
       options: cleanOptions,
       correctIndex: safeCorrectIndex,
       hint: clampString(q.hint, 400, ''),
@@ -454,11 +485,12 @@ export async function updatePlansInFirestore(
   plans: CouplePlan[],
   ownerUid: string
 ): Promise<void> {
+  await ensureFreshVerifiedToken();
   const catalogRef = doc(db, 'worlds', WORLD_DOC_ID, 'sections', 'catalog');
   try {
     await updateDoc(catalogRef, {
       ownerUid,
-      plans: plans.slice(0, 50),
+      plans: plans.slice(0, 50).map(stripUndefined),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -509,6 +541,8 @@ export async function signInAdminWithEmailPassword(
           'Solo esta primera vez, confirma tu correo: te enviamos un enlace de verificación. Ábrelo y luego pulsa "Ya verifiqué mi correo".',
       };
     }
+
+    await ensureFreshVerifiedToken();
 
     const allowed = await isAuthorizedAdminUser(cred.user);
     if (!allowed) {
@@ -577,6 +611,8 @@ export async function refreshAdminVerification(): Promise<AdminSignInResult> {
         error: 'Todavía aparece sin confirmar. Abre el enlace en tu correo (revisa Spam) y vuelve a pulsar este botón.',
       };
     }
+    // Refrescar el JWT para que el claim email_verified=true llegue a Firestore Rules al instante
+    await refreshed.getIdToken(true);
     const allowed = await isAuthorizedAdminUser(refreshed);
     if (!allowed) {
       await signOut(auth);
