@@ -29,22 +29,15 @@ jobs:
           node-version: 22
 
       - name: Instalar dependencias
-        run: npm install
+        run: npm install --legacy-peer-deps
 
-      - name: Calcular ruta base de GitHub Pages
-        id: pages-config
-        shell: bash
-        run: |
-          REPO_NAME="${GITHUB_REPOSITORY#*/}"
-          if [[ "$REPO_NAME" == *.github.io ]]; then
-            echo "base_path=/" >> "$GITHUB_OUTPUT"
-          else
-            echo "base_path=/${REPO_NAME}/" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Configurar GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
 
       - name: Compilar aplicación para GitHub Pages
         env:
-          VITE_BASE_PATH: ${{ steps.pages-config.outputs.base_path }}
+          VITE_BASE_PATH: "${{ steps.pages.outputs.base_path }}/"
           VITE_ADMIN_PASSWORD: ${{ secrets.VITE_ADMIN_PASSWORD || vars.VITE_ADMIN_PASSWORD || '' }}
         run: npm run build
 

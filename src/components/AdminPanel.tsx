@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
+import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  Cloud,
   Download,
   Lock,
   LogOut,
@@ -12,6 +14,14 @@ import {
   Upload,
 } from 'lucide-react';
 import { DEFAULT_WORLD_DATA } from '../data/defaultSeed';
+import {
+  isAuthorizedAdminUser,
+  refreshAdminVerification,
+  resendAdminVerificationEmail,
+  signInAdminWithEmailPassword,
+  signOutAdmin,
+  subscribeAdminAuth,
+} from '../services/firebaseWorldService';
 import type { StorageBackendMode } from '../services/worldStore';
 import {
   authenticateAdmin,
@@ -66,7 +76,7 @@ async function compressImageFile(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error('Formato de imagen no válido.'));
       img.onload = () => {
-        const maxSide = 1200;
+        const maxSide = 780;
         const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(img.width * scale));
@@ -77,7 +87,7 @@ async function compressImageFile(file: File): Promise<string> {
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
+        resolve(canvas.toDataURL('image/jpeg', 0.74));
       };
       img.src = String(reader.result);
     };
@@ -93,17 +103,113 @@ export function AdminPanel({
   onExitAdmin,
 }: AdminPanelProps) {
   const [token, setToken] = useState<string | null>(initialToken);
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [showLocalPassword, setShowLocalPassword] = useState(false);
+  const [emailInput, setEmailInput] = useState('');
+  const [cloudPasswordInput, setCloudPasswordInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
+  const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
+  const [needsProviderSetup, setNeedsProviderSetup] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
 
   const [draft, setDraft] = useState<WorldData>(() => structuredClone(world));
+  const lastWorldUpdatedAtRef = useRef<string>(world.updatedAt);
   const [activeTab, setActiveTab] = useState<AdminTab>('general');
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = subscribeAdminAuth(async (user) => {
+      if (user && (await isAuthorizedAdminUser(user))) {
+        setCloudUser(user);
+        setAuthError('');
+        setNeedsEmailVerification(false);
+        setNeedsProviderSetup(false);
+      } else {
+        setCloudUser(null);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (world.updatedAt !== lastWorldUpdatedAtRef.current) {
+      lastWorldUpdatedAtRef.current = world.updatedAt;
+      setDraft(structuredClone(world));
+    }
+  }, [world]);
+
+  const isAuthenticated = Boolean(cloudUser || token);
+
+  const handleCloudCredentialsLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    setAuthBusy(true);
+    setAuthError('');
+    setAuthNotice('');
+    setNeedsProviderSetup(false);
+    setNeedsEmailVerification(false);
+
+    const result = await signInAdminWithEmailPassword(emailInput, cloudPasswordInput);
+    setAuthBusy(false);
+
+    if (result.ok && result.user) {
+      setCloudUser(result.user);
+      setCloudPasswordInput('');
+      setDraft(structuredClone(world));
+      lastWorldUpdatedAtRef.current = world.updatedAt;
+    } else {
+      setAuthError(result.error || 'No se pudo iniciar sesión.');
+      if (result.needsEmailVerification) {
+        setNeedsEmailVerification(true);
+      }
+      if (result.needsProviderSetup) {
+        setNeedsProviderSetup(true);
+      }
+    }
+  };
+
+  const handleCheckVerification = async () => {
+    setAuthBusy(true);
+    setAuthError('');
+    setAuthNotice('');
+    const result = await refreshAdminVerification();
+    setAuthBusy(false);
+    if (result.ok && result.user) {
+      setCloudUser(result.user);
+      setNeedsEmailVerification(false);
+      setCloudPasswordInput('');
+      setDraft(structuredClone(world));
+      lastWorldUpdatedAtRef.current = world.updatedAt;
+    } else {
+      setAuthError(result.error || 'Aún falta confirmar el correo.');
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setAuthBusy(true);
+    setAuthError('');
+    setAuthNotice('');
+    const res = await resendAdminVerificationEmail();
+    setAuthBusy(false);
+    if (res.ok) {
+      setAuthNotice('Enlace reenviado. Revisa tu bandeja de entrada o carpeta de Spam.');
+    } else {
+      setAuthError(res.error || 'No se pudo reenviar el enlace.');
+    }
+  };
+
+  const handleResetPendingAuth = async () => {
+    await signOutAdmin().catch(() => undefined);
+    setNeedsEmailVerification(false);
+    setNeedsProviderSetup(false);
+    setAuthError('');
+    setAuthNotice('');
+  };
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -119,14 +225,17 @@ export function AdminPanel({
       setToken(result.token);
       setPasswordInput('');
       setDraft(structuredClone(world));
+      lastWorldUpdatedAtRef.current = world.updatedAt;
     } else {
       setAuthError(result.error || 'No se pudo iniciar sesión.');
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     clearAdminToken();
     setToken(null);
+    await signOutAdmin().catch(() => undefined);
+    setCloudUser(null);
   };
 
   const handleSaveAll = async () => {
@@ -139,9 +248,11 @@ export function AdminPanel({
       setStatusMessage({
         type: 'ok',
         text:
-          result.savedMode === 'server'
-            ? 'Cambios guardados en el servidor correctamente.'
-            : 'Cambios guardados en el navegador. Puedes exportar el JSON para subirlo a GitHub.',
+          result.savedMode === 'firebase'
+            ? 'Cambios guardados en la nube. Ya se reflejan en tu celular, tu PC y para todos.'
+            : result.savedMode === 'server'
+              ? 'Cambios guardados en el servidor correctamente.'
+              : 'Cambios guardados solo en este navegador. Inicia sesión arriba con tu usuario y contraseña para sincronizar entre dispositivos.',
       });
     } else {
       setStatusMessage({
@@ -192,7 +303,7 @@ export function AdminPanel({
     });
   };
 
-  if (!token) {
+  if (!isAuthenticated) {
     return (
       <div className="relative z-20 min-h-screen flex items-center justify-center px-4 py-12">
         <div className="w-full max-w-md rounded-2xl border border-[var(--theme-border)] bg-[var(--theme-surface)] text-[var(--theme-text)] p-6 sm:p-8 space-y-6 shadow-xl">
@@ -214,39 +325,144 @@ export function AdminPanel({
               Panel privado de administración
             </h1>
             <p className="text-sm text-[var(--theme-text-muted)]">
-              Ingresa tu contraseña para editar recuerdos, fechas, cartas, juego y temática.
+              Ingresa con tu usuario y contraseña para editar y sincronizar cambios entre tu celular y tu PC al instante.
             </p>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="admin-password" className="block text-xs font-medium text-[var(--theme-text)]">
-                Contraseña de administrador
-              </label>
-              <input
-                id="admin-password"
-                type="password"
-                value={passwordInput}
-                onChange={(e) => setPasswordInput(e.target.value)}
-                placeholder="Contraseña privada"
-                className="w-full min-h-[44px] px-4 rounded-xl bg-[#DFCCB0] border border-[var(--theme-border)] text-sm text-[var(--theme-text)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-primary)]"
-              />
+          {needsEmailVerification ? (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[var(--theme-border)] bg-[#DFCCB0] p-4 text-xs text-[var(--theme-text)] space-y-2">
+                <p className="font-semibold">Confirmación única de correo</p>
+                <p>
+                  {authError ||
+                    'Te enviamos un enlace a tu correo. Ábrelo (revisa también Spam) y luego presiona el botón de abajo.'}
+                </p>
+                {authNotice ? (
+                  <p className="text-[var(--theme-primary)] font-medium">{authNotice}</p>
+                ) : null}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCheckVerification}
+                disabled={authBusy}
+                className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[var(--theme-primary)] hover:bg-[var(--theme-primary-hover)] text-[var(--theme-primary-contrast)] text-sm font-medium transition-colors cursor-pointer"
+              >
+                {authBusy ? 'Comprobando...' : 'Ya verifiqué mi correo'}
+              </button>
+
+              <div className="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={handleResendVerification}
+                  disabled={authBusy}
+                  className="text-[var(--theme-primary)] hover:underline cursor-pointer"
+                >
+                  Reenviar correo
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetPendingAuth}
+                  className="text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] cursor-pointer"
+                >
+                  Usar otro usuario
+                </button>
+              </div>
             </div>
+          ) : (
+            <form onSubmit={handleCloudCredentialsLogin} className="space-y-4">
+              <div className="space-y-1.5">
+                <label htmlFor="admin-email" className="block text-xs font-medium text-[var(--theme-text)]">
+                  Usuario (correo electrónico)
+                </label>
+                <input
+                  id="admin-email"
+                  type="email"
+                  autoComplete="username"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="tu-correo@ejemplo.com"
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#DFCCB0] border border-[var(--theme-border)] text-sm text-[var(--theme-text)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-primary)]"
+                />
+              </div>
 
-            {authError ? (
-              <p role="alert" className="text-xs text-[var(--theme-accent)]">
-                {authError}
-              </p>
-            ) : null}
+              <div className="space-y-1.5">
+                <label htmlFor="admin-cloud-password" className="block text-xs font-medium text-[var(--theme-text)]">
+                  Contraseña
+                </label>
+                <input
+                  id="admin-cloud-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={cloudPasswordInput}
+                  onChange={(e) => setCloudPasswordInput(e.target.value)}
+                  placeholder="Tu contraseña privada"
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#DFCCB0] border border-[var(--theme-border)] text-sm text-[var(--theme-text)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-primary)]"
+                />
+              </div>
 
+              {authError ? (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-[var(--theme-accent)]/40 bg-[#DFCCB0] p-3 text-xs text-[var(--theme-accent)] space-y-1.5"
+                >
+                  <p>{authError}</p>
+                  {needsProviderSetup ? (
+                    <p className="text-[var(--theme-text)]">
+                      En Firebase Console entra a <strong>Authentication → Sign-in method → Correo electrónico/contraseña</strong> (activar), y luego en la pestaña <strong>Users → Add user</strong> crea tu usuario y contraseña.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full min-h-[48px] px-5 py-2.5 rounded-xl bg-[var(--theme-primary)] hover:bg-[var(--theme-primary-hover)] text-[var(--theme-primary-contrast)] text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Cloud className="w-4 h-4" aria-hidden="true" />
+                <span>{authBusy ? 'Entrando...' : 'Entrar al panel'}</span>
+              </button>
+            </form>
+          )}
+
+          <div className="pt-3 border-t border-[var(--theme-border)] space-y-3">
             <button
-              type="submit"
-              disabled={authBusy}
-              className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[var(--theme-primary)] hover:bg-[var(--theme-primary-hover)] text-[var(--theme-primary-contrast)] text-sm font-medium transition-colors cursor-pointer"
+              type="button"
+              onClick={() => setShowLocalPassword((prev) => !prev)}
+              className="text-xs font-medium text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] underline underline-offset-4 cursor-pointer"
             >
-              {authBusy ? 'Verificando...' : 'Entrar al panel'}
+              {showLocalPassword
+                ? 'Ocultar acceso en modo local'
+                : '¿Entrar en modo local (sin sincronizar en la nube)?'}
             </button>
-          </form>
+
+            {showLocalPassword ? (
+              <form onSubmit={handleLogin} className="space-y-3 pt-1">
+                <div className="space-y-1.5">
+                  <label htmlFor="admin-password" className="block text-xs font-medium text-[var(--theme-text)]">
+                    Contraseña local (solo guarda en este dispositivo)
+                  </label>
+                  <input
+                    id="admin-password"
+                    type="password"
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    placeholder="Contraseña local"
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-[#DFCCB0] border border-[var(--theme-border)] text-sm text-[var(--theme-text)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-primary)]"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={authBusy}
+                  className="w-full min-h-[44px] px-5 py-2 rounded-xl border border-[var(--theme-border)] bg-[#DFCCB0] hover:bg-[#D5BE9C] text-[var(--theme-text)] text-sm font-medium transition-colors cursor-pointer"
+                >
+                  {authBusy ? 'Verificando...' : 'Entrar en modo local'}
+                </button>
+              </form>
+            ) : null}
+          </div>
         </div>
       </div>
     );
@@ -293,6 +509,14 @@ export function AdminPanel({
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--theme-on-bg)]">
             Administración de Nuestro Pequeño Mundo
           </h1>
+          <p className="text-xs text-[var(--theme-on-bg-muted)] inline-flex items-center gap-1.5">
+            <Cloud className="w-3.5 h-3.5 text-[#F4D58D]" aria-hidden="true" />
+            <span>
+              {cloudUser
+                ? 'Sincronizado en la nube — celular y PC actualizados en vivo'
+                : 'Modo local (solo guarda en este navegador). Cierra sesión e ingresa con tu usuario y contraseña para sincronizar entre dispositivos.'}
+            </span>
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">

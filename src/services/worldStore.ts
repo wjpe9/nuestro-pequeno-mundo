@@ -1,12 +1,19 @@
 import { DEFAULT_WORLD_DATA } from '../data/defaultSeed';
+import { auth } from '../firebase';
 import type { WorldData } from '../types/world';
+import {
+  fetchWorldFromFirestore,
+  isAuthorizedAdminUser,
+  saveWorldToFirestore,
+  updatePlansInFirestore,
+} from './firebaseWorldService';
 
 const LOCAL_WORLD_KEY = 'npm_world_data_v1';
 const LOCAL_PROGRESS_KEY = 'npm_story_completed_v1';
 const LOCAL_PASSCODE_OK_KEY = 'npm_passcode_verified_v1';
 const LOCAL_ADMIN_TOKEN_KEY = 'npm_admin_token_v1';
 
-export type StorageBackendMode = 'server' | 'local';
+export type StorageBackendMode = 'firebase' | 'server' | 'local';
 
 export interface LoadWorldResult {
   data: WorldData;
@@ -61,44 +68,59 @@ async function fetchJsonIfAvailable(url: string): Promise<Partial<WorldData> | n
 }
 
 export async function loadWorldData(): Promise<LoadWorldResult> {
-  // 1. Intentar servidor Express (/api/world) si está activo
+  // 1. Intentar Firebase Firestore (fuente principal compartida entre celular y PC)
+  let firebaseReachable = false;
+  try {
+    const cloudData = await fetchWorldFromFirestore();
+    firebaseReachable = true;
+    if (cloudData) {
+      return {
+        data: mergeWithDefaults(cloudData),
+        mode: 'firebase',
+      };
+    }
+  } catch {
+    // Si está sin conexión o hay error transitorio, continuar con respaldos
+  }
+
+  // 2. Intentar servidor Express (/api/world) si está activo en desarrollo local
   const serverPayload = await fetchJsonIfAvailable('/api/world');
   if (serverPayload) {
     return {
       data: mergeWithDefaults(serverPayload),
-      mode: 'server',
+      mode: firebaseReachable ? 'firebase' : 'server',
     };
   }
 
-  // 2. Modo estático (GitHub Pages / Vercel / Netlify): revisar localStorage
+  // 3. Revisar localStorage del navegador
   try {
     const rawLocal = window.localStorage.getItem(LOCAL_WORLD_KEY);
     if (rawLocal) {
       const parsed = JSON.parse(rawLocal) as Partial<WorldData>;
       return {
         data: mergeWithDefaults(parsed),
-        mode: 'local',
+        mode: firebaseReachable ? 'firebase' : 'local',
       };
     }
   } catch {
     // Ignorar error de parseo local
   }
 
-  // 3. Archivo estático opcional public/world-data.json en despliegues GitHub
+  // 4. Archivo estático opcional public/world-data.json en despliegues GitHub
   const baseUrl = import.meta.env.BASE_URL || '/';
   const staticUrl = `${baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`}world-data.json`;
   const staticPayload = await fetchJsonIfAvailable(staticUrl);
   if (staticPayload) {
     return {
       data: mergeWithDefaults(staticPayload),
-      mode: 'local',
+      mode: firebaseReachable ? 'firebase' : 'local',
     };
   }
 
-  // 4. Semilla inicial por defecto
+  // 5. Semilla inicial por defecto
   return {
     data: structuredClone(DEFAULT_WORLD_DATA),
-    mode: 'local',
+    mode: firebaseReachable ? 'firebase' : 'local',
   };
 }
 
@@ -112,7 +134,30 @@ export async function saveWorldData(
     updatedAt: new Date().toISOString(),
   };
 
-  if (mode === 'server' && adminToken) {
+  // Si hay sesión de administrador de Firebase activa, guardar siempre en Firestore
+  const currentUser = auth.currentUser;
+  if (currentUser && (await isAuthorizedAdminUser(currentUser))) {
+    try {
+      await saveWorldToFirestore(payload, currentUser.uid);
+      try {
+        window.localStorage.setItem(LOCAL_WORLD_KEY, JSON.stringify(payload));
+      } catch {
+        // Ignorar si supera cuota local
+      }
+      return { ok: true, savedMode: 'firebase' };
+    } catch (err) {
+      return {
+        ok: false,
+        savedMode: 'firebase',
+        error:
+          err instanceof Error
+            ? `No se pudo guardar en la nube de Firebase: ${err.message}`
+            : 'No se pudo guardar en la nube de Firebase.',
+      };
+    }
+  }
+
+  if (adminToken && adminToken !== 'local-admin-session') {
     try {
       const res = await fetch('/api/admin/world', {
         method: 'PUT',
@@ -126,7 +171,11 @@ export async function saveWorldData(
         return { ok: true, savedMode: 'server' };
       }
       if (res.status === 401) {
-        return { ok: false, savedMode: 'server', error: 'Tu sesión de administrador expiró. Vuelve a iniciar sesión.' };
+        return {
+          ok: false,
+          savedMode: 'server',
+          error: 'Tu sesión de administrador expiró. Vuelve a iniciar sesión.',
+        };
       }
       return { ok: false, savedMode: 'server', error: 'No se pudieron guardar los cambios en el servidor.' };
     } catch {
@@ -167,19 +216,26 @@ export async function togglePlanCompletion(
     updatedAt: new Date().toISOString(),
   };
 
-  if (mode === 'server') {
+  try {
+    window.localStorage.setItem(LOCAL_WORLD_KEY, JSON.stringify(nextData));
+  } catch {
+    // Ignorar cuota local
+  }
+
+  const currentUser = auth.currentUser;
+  if (currentUser && (await isAuthorizedAdminUser(currentUser))) {
+    try {
+      await updatePlansInFirestore(updatedPlans, currentUser.uid);
+    } catch {
+      // Silencioso si falla red o documento aún no inicializado
+    }
+  } else if (mode === 'server') {
     try {
       await fetch(`/api/plans/${encodeURIComponent(planId)}/toggle`, {
         method: 'POST',
       });
     } catch {
       // Silencioso si falla red; estado local actualizado
-    }
-  } else {
-    try {
-      window.localStorage.setItem(LOCAL_WORLD_KEY, JSON.stringify(nextData));
-    } catch {
-      // Ignorar cuota local
     }
   }
 
@@ -188,19 +244,16 @@ export async function togglePlanCompletion(
 
 export async function authenticateAdmin(
   password: string,
-  mode: StorageBackendMode
+  _mode: StorageBackendMode
 ): Promise<{ ok: boolean; token: string | null; error?: string }> {
-  if (mode === 'server') {
-    try {
-      const res = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        return { ok: false, token: null, error: 'Respuesta inesperada del servidor.' };
-      }
+  try {
+    const res = await fetch('/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
       const body = (await res.json()) as { token?: string; error?: string };
       if (res.ok && body.token) {
         try {
@@ -211,12 +264,11 @@ export async function authenticateAdmin(
         return { ok: true, token: body.token };
       }
       return { ok: false, token: null, error: body.error || 'Contraseña incorrecta.' };
-    } catch {
-      return { ok: false, token: null, error: 'No se pudo verificar la contraseña con el servidor.' };
     }
+  } catch {
+    // En sitios estáticos como GitHub Pages no existe /api/admin/login; continuar con validación estática
   }
 
-  // Modo estático sin servidor
   const expected = import.meta.env.VITE_ADMIN_PASSWORD || 'navidad2026';
   if (password.trim() === expected) {
     const localToken = 'local-admin-session';

@@ -13,6 +13,7 @@ import { StoryGame } from './components/StoryGame';
 import { SurprisesView } from './components/SurprisesView';
 import { ChristmasLightsStrip, HollySprigIcon } from './components/WinterOrnaments';
 import { DEFAULT_WORLD_DATA } from './data/defaultSeed';
+import { subscribeWorldFromFirestore } from './services/firebaseWorldService';
 import type { StorageBackendMode } from './services/worldStore';
 import {
   getPasscodeVerified,
@@ -60,8 +61,24 @@ export default function App() {
       setLoading(false);
     });
 
+    const unsubscribeCloud = subscribeWorldFromFirestore((cloudWorld) => {
+      if (!active) return;
+      setWorld(cloudWorld);
+      setStorageMode('firebase');
+      setPasscodeUnlocked(getPasscodeVerified(cloudWorld.couplePasscode));
+    });
+
+    const onHashChange = () => {
+      if (window.location.hash === '#admin') {
+        setSection('admin');
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+
     return () => {
       active = false;
+      unsubscribeCloud();
+      window.removeEventListener('hashchange', onHashChange);
     };
   }, []);
 

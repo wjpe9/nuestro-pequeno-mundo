@@ -1,0 +1,279 @@
+{
+  "entities": {
+    "WorldMain": {
+      "title": "WorldMain",
+      "description": "Configuración principal, portada, sorpresa final y tema visual del mundo privado de la pareja.",
+      "type": "object",
+      "properties": {
+        "worldId": {
+          "type": "string",
+          "enum": ["main"],
+          "description": "Identificador fijo del mundo compartido."
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID del administrador verificado que realizó la escritura."
+        },
+        "coupleNames": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "partnerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "relationshipStartDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "couplePasscode": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "introSettings": {
+          "type": "object",
+          "description": "Textos e imagen de la pantalla de bienvenida."
+        },
+        "finalSurprise": {
+          "type": "object",
+          "description": "Mensaje e imagen de la sorpresa final tras completar la historia."
+        },
+        "themeSettings": {
+          "type": "object",
+          "description": "Preferencias del tema activo y animaciones."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal del servidor (request.time)."
+        }
+      },
+      "required": [
+        "worldId",
+        "ownerUid",
+        "coupleNames",
+        "partnerName",
+        "creatorName",
+        "relationshipStartDate",
+        "couplePasscode",
+        "introSettings",
+        "finalSurprise",
+        "themeSettings",
+        "updatedAt"
+      ]
+    },
+    "CatalogSection": {
+      "title": "CatalogSection",
+      "description": "Colecciones compactas de fechas importantes, cartas, planes, sorpresas y ruleta.",
+      "type": "object",
+      "properties": {
+        "worldId": {
+          "type": "string",
+          "enum": ["main"]
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "importantDates": {
+          "type": "array",
+          "description": "Lista acotada de hasta 40 fechas importantes."
+        },
+        "letters": {
+          "type": "array",
+          "description": "Lista acotada de hasta 40 cartas."
+        },
+        "plans": {
+          "type": "array",
+          "description": "Lista acotada de hasta 50 planes de pareja."
+        },
+        "surpriseMessages": {
+          "type": "array",
+          "description": "Lista acotada de hasta 40 mensajes sorpresa."
+        },
+        "rouletteOptions": {
+          "type": "array",
+          "description": "Lista acotada de hasta 30 opciones de la ruleta de citas."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "worldId",
+        "ownerUid",
+        "importantDates",
+        "letters",
+        "plans",
+        "surpriseMessages",
+        "rouletteOptions",
+        "updatedAt"
+      ]
+    },
+    "MemoryPhoto": {
+      "title": "MemoryPhoto",
+      "description": "Recuerdo fotográfico individual almacenado como documento independiente para evitar límites de tamaño.",
+      "type": "object",
+      "properties": {
+        "worldId": {
+          "type": "string",
+          "enum": ["main"]
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "order": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Invierno", "Viajes", "Cotidiano", "Especial"]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 450000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "worldId",
+        "ownerUid",
+        "order",
+        "title",
+        "date",
+        "category",
+        "description",
+        "imageUrl",
+        "updatedAt"
+      ]
+    },
+    "GameQuestion": {
+      "title": "GameQuestion",
+      "description": "Pregunta interactiva del juego Nuestra Historia y su recuerdo revelado.",
+      "type": "object",
+      "properties": {
+        "worldId": {
+          "type": "string",
+          "enum": ["main"]
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "order": {
+          "type": "integer"
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "options": {
+          "type": "array",
+          "description": "De 2 a 6 opciones de respuesta."
+        },
+        "correctIndex": {
+          "type": "integer"
+        },
+        "hint": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "revealedTitle": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "revealedMessage": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "revealedImage": {
+          "type": "string",
+          "maxLength": 450000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "worldId",
+        "ownerUid",
+        "order",
+        "prompt",
+        "options",
+        "correctIndex",
+        "hint",
+        "revealedTitle",
+        "revealedMessage",
+        "revealedImage",
+        "updatedAt"
+      ]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Registro opcional de administradores autorizados.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/worlds/{worldId}": {
+      "schema": { "$ref": "#/entities/WorldMain" },
+      "description": "Documento principal del mundo privado (/worlds/main)."
+    },
+    "/worlds/{worldId}/sections/{sectionId}": {
+      "schema": { "$ref": "#/entities/CatalogSection" },
+      "description": "Subdocumento de catálogo con fechas, cartas, planes, sorpresas y ruleta (/worlds/main/sections/catalog)."
+    },
+    "/worlds/{worldId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MemoryPhoto" },
+      "description": "Recuerdos fotográficos individuales de la galería."
+    },
+    "/worlds/{worldId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/GameQuestion" },
+      "description": "Preguntas del juego Nuestra Historia."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Directorio opcional de UIDs administradores."
+    }
+  }
+}

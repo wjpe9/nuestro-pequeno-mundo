@@ -76,12 +76,12 @@ El repositorio ya incluye el flujo `.github/workflows/deploy.yml` para que **no 
 3. En **Build and deployment → Source**, elige **GitHub Actions**.
 4. Listo: GitHub compilará y publicará la página automáticamente en `https://TU-USUARIO.github.io/TU-REPOSITORIO/` cada vez que hagas `push`.
 
-### Cómo personalizar el contenido en GitHub Pages
-Como GitHub Pages es un sitio estático (sin base de datos en servidor):
-1. Abre el panel privado entrando a `/#admin` (o pulsando **Acceso privado** al pie de la página). La contraseña inicial en modo estático es `navidad2026` (puedes cambiarla creando una variable o secreto `VITE_ADMIN_PASSWORD` en **Settings → Secrets and variables → Actions** de tu repositorio).
-2. Edita fotos, cartas, fechas, preguntas, planes y sorpresas, y pulsa **Guardar cambios** para previsualizarlos en tu navegador.
-3. En la pestaña **General y Temática**, pulsa **Exportar JSON** para descargar `world-data.json`.
-4. Guarda ese archivo como `public/world-data.json` dentro de tu repositorio y súbelo a GitHub: así cualquier persona que abra el enlace verá tus cambios actualizados.
+### Sincronización en la nube (celular, PC y GitHub Pages)
+La aplicación está conectada a **Firebase Firestore** para que cualquier edición realizada desde el celular o la PC en `/#admin` se sincronice al instante para todos los visitantes sin necesidad de volver a subir archivos:
+1. En Firebase Console, entra a **Authentication → Sign-in method** y activa **Correo electrónico/contraseña**.
+2. En **Authentication → Users → Add user**, crea tu usuario administrador y contraseña.
+3. Abre `/#admin` en la página publicada, inicia sesión con ese usuario y contraseña, y pulsa **Guardar cambios** tras editar cualquier sección.
+*(También puedes usar **Exportar JSON** en **General y Temática** para guardar una copia de respaldo en `public/world-data.json`.)*
 
 ### Alternativa con servidor Node (Render, Railway, Fly.io o VPS)
 Si prefieres que los cambios desde `/admin` se guarden directamente en servidor sin exportar JSON:
