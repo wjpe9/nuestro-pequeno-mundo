@@ -1,11 +1,15 @@
 import { DEFAULT_WORLD_DATA } from '../data/defaultSeed';
 import { auth } from '../firebase';
-import type { WorldData } from '../types/world';
+import type { CalendarEntry, MemoryPhoto, WorldData } from '../types/world';
 import {
+  addMemoryToFirestore,
+  deleteCalendarEntryInFirestore,
+  ensurePartnerOrAdminSession,
   fetchWorldFromFirestore,
   isAuthorizedAdminUser,
   saveWorldToFirestore,
   updatePlansInFirestore,
+  upsertCalendarEntryInFirestore,
 } from './firebaseWorldService';
 
 const LOCAL_WORLD_KEY = 'npm_world_data_v1';
@@ -52,6 +56,9 @@ function mergeWithDefaults(partial: Partial<WorldData> | null | undefined): Worl
     rouletteOptions: Array.isArray(partial.rouletteOptions)
       ? partial.rouletteOptions
       : DEFAULT_WORLD_DATA.rouletteOptions,
+    calendarEntries: Array.isArray(partial.calendarEntries)
+      ? partial.calendarEntries
+      : DEFAULT_WORLD_DATA.calendarEntries,
   };
 }
 
@@ -240,6 +247,175 @@ export async function togglePlanCompletion(
   }
 
   return nextData;
+}
+
+export interface PartnerMutationResult {
+  nextWorld: WorldData;
+  syncedToCloud: boolean;
+  notice?: string;
+}
+
+export async function savePartnerMemory(
+  data: WorldData,
+  memory: MemoryPhoto,
+  mode: StorageBackendMode
+): Promise<PartnerMutationResult> {
+  const nextMemories = [memory, ...data.memories];
+  const nextWorld: WorldData = {
+    ...data,
+    memories: nextMemories,
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    window.localStorage.setItem(LOCAL_WORLD_KEY, JSON.stringify(nextWorld));
+  } catch {
+    // Ignorar cuota local si imagen grande
+  }
+
+  if (mode === 'server') {
+    try {
+      const res = await fetch('/api/memories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(memory),
+      });
+      if (res.ok) {
+        return { nextWorld, syncedToCloud: false };
+      }
+    } catch {
+      // Continuar con Firebase si aplica
+    }
+  }
+
+  const session = await ensurePartnerOrAdminSession();
+  if (!session.ok || !session.uid) {
+    return {
+      nextWorld,
+      syncedToCloud: false,
+      notice: session.error,
+    };
+  }
+
+  try {
+    await addMemoryToFirestore(memory, session.uid, data.memories.length);
+    return { nextWorld, syncedToCloud: true };
+  } catch (err) {
+    return {
+      nextWorld,
+      syncedToCloud: false,
+      notice:
+        err instanceof Error
+          ? err.message
+          : 'Se guardó en este dispositivo, pero no se pudo subir a la nube.',
+    };
+  }
+}
+
+export async function saveCalendarEntry(
+  data: WorldData,
+  entry: CalendarEntry,
+  mode: StorageBackendMode
+): Promise<PartnerMutationResult> {
+  const exists = data.calendarEntries.some((item) => item.date === entry.date);
+  const nextCalendar = exists
+    ? data.calendarEntries.map((item) => (item.date === entry.date ? entry : item))
+    : [...data.calendarEntries, entry].sort((a, b) => a.date.localeCompare(b.date));
+
+  const nextWorld: WorldData = {
+    ...data,
+    calendarEntries: nextCalendar,
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    window.localStorage.setItem(LOCAL_WORLD_KEY, JSON.stringify(nextWorld));
+  } catch {
+    // Ignorar cuota local
+  }
+
+  if (mode === 'server') {
+    try {
+      const res = await fetch(`/api/calendar/${encodeURIComponent(entry.date)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(entry),
+      });
+      if (res.ok) {
+        return { nextWorld, syncedToCloud: false };
+      }
+    } catch {
+      // Intentar Firebase
+    }
+  }
+
+  const session = await ensurePartnerOrAdminSession();
+  if (!session.ok || !session.uid) {
+    return {
+      nextWorld,
+      syncedToCloud: false,
+      notice: session.error,
+    };
+  }
+
+  try {
+    await upsertCalendarEntryInFirestore(entry, session.uid);
+    return { nextWorld, syncedToCloud: true };
+  } catch (err) {
+    return {
+      nextWorld,
+      syncedToCloud: false,
+      notice:
+        err instanceof Error
+          ? err.message
+          : 'Se guardó en este dispositivo, pero no se pudo sincronizar en la nube.',
+    };
+  }
+}
+
+export async function removeCalendarEntry(
+  data: WorldData,
+  dateId: string,
+  mode: StorageBackendMode
+): Promise<PartnerMutationResult> {
+  const nextCalendar = data.calendarEntries.filter((item) => item.date !== dateId);
+  const nextWorld: WorldData = {
+    ...data,
+    calendarEntries: nextCalendar,
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    window.localStorage.setItem(LOCAL_WORLD_KEY, JSON.stringify(nextWorld));
+  } catch {
+    // Ignorar cuota local
+  }
+
+  if (mode === 'server') {
+    try {
+      await fetch(`/api/calendar/${encodeURIComponent(dateId)}`, {
+        method: 'DELETE',
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  const session = await ensurePartnerOrAdminSession();
+  if (!session.ok || !session.uid) {
+    return { nextWorld, syncedToCloud: false, notice: session.error };
+  }
+
+  try {
+    await deleteCalendarEntryInFirestore(dateId);
+    return { nextWorld, syncedToCloud: true };
+  } catch {
+    return {
+      nextWorld,
+      syncedToCloud: false,
+      notice: 'Solo quien creó esa fecha o el administrador puede quitarla desde la nube.',
+    };
+  }
 }
 
 export async function authenticateAdmin(

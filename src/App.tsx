@@ -20,12 +20,15 @@ import {
   getSavedAdminToken,
   getStoryCompleted,
   loadWorldData,
+  removeCalendarEntry,
+  saveCalendarEntry,
+  savePartnerMemory,
   setPasscodeVerified,
   setStoryCompleted,
   togglePlanCompletion,
 } from './services/worldStore';
 import { applyThemeCssVariables, resolveActiveTheme } from './themes/themeRegistry';
-import type { AppSection, WorldData } from './types/world';
+import type { AppSection, CalendarEntry, MemoryPhoto, WorldData } from './types/world';
 
 export default function App() {
   const [world, setWorld] = useState<WorldData>(DEFAULT_WORLD_DATA);
@@ -110,6 +113,24 @@ export default function App() {
   const handleTogglePlan = async (planId: string) => {
     const next = await togglePlanCompletion(world, planId, storageMode);
     setWorld(next);
+  };
+
+  const handleAddMemory = async (memory: MemoryPhoto) => {
+    const res = await savePartnerMemory(world, memory, storageMode);
+    setWorld(res.nextWorld);
+    return { ok: true, notice: res.notice };
+  };
+
+  const handleSaveCalendarEntry = async (entry: CalendarEntry) => {
+    const res = await saveCalendarEntry(world, entry, storageMode);
+    setWorld(res.nextWorld);
+    return { ok: true, notice: res.notice };
+  };
+
+  const handleDeleteCalendarEntry = async (dateId: string) => {
+    const res = await removeCalendarEntry(world, dateId, storageMode);
+    setWorld(res.nextWorld);
+    return { ok: true, notice: res.notice };
   };
 
   const handleNavigate = (next: AppSection) => {
@@ -237,6 +258,9 @@ export default function App() {
             world={world}
             onTogglePlan={handleTogglePlan}
             onReplayStory={() => setSection('story')}
+            onAddMemory={handleAddMemory}
+            onSaveCalendarEntry={handleSaveCalendarEntry}
+            onDeleteCalendarEntry={handleDeleteCalendarEntry}
           />
         ) : null}
 

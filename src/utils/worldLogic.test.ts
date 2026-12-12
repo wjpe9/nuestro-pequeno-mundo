@@ -1,15 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCalendarMonthGrid,
   calculateTimeTogether,
   daysUntilUnlock,
+  evaluateCalendarPermissionAccess,
   evaluateGameAnswer,
+  formatSpanishMonthYear,
   isLetterUnlocked,
   partitionImportantDates,
   pickRouletteWinner,
   resolveAssetUrl,
+  summarizeCalendarMonth,
 } from './worldLogic';
-import type { DateRouletteOption, GameQuestion, ImportantDate, LoveLetter } from '../types/world';
+import type {
+  CalendarEntry,
+  DateRouletteOption,
+  GameQuestion,
+  ImportantDate,
+  LoveLetter,
+} from '../types/world';
 
 test('calculateTimeTogether computes exact years, months, and days', () => {
   const now = new Date(2026, 11, 7, 14, 30, 15); // Dec 7, 2026 14:30:15
@@ -158,4 +168,117 @@ test('resolveAssetUrl adapts local /src/assets/ paths for GitHub Pages subpaths'
     resolveAssetUrl('data:image/jpeg;base64,abc', '/mi-regalo/'),
     'data:image/jpeg;base64,abc'
   );
+});
+
+test('buildCalendarMonthGrid builds Monday-first grid and binds entries by ISO date', () => {
+  const entries: CalendarEntry[] = [
+    {
+      id: '2026-12-19',
+      date: '2026-12-19',
+      status: 'cita',
+      reason: 'Cena juntos',
+      createdByRole: 'yo',
+      createdByName: 'Osito',
+      permissionStatus: 'pendiente',
+      permissionNote: '',
+      permissionBy: '',
+      updatedAt: '2026-12-07T08:00:00.000Z',
+    },
+    {
+      id: '2026-12-21',
+      date: '2026-12-21',
+      status: 'no-cita',
+      reason: 'Cena familiar',
+      createdByRole: 'ella',
+      createdByName: 'Osita',
+      permissionStatus: 'pendiente',
+      permissionNote: '',
+      permissionBy: '',
+      updatedAt: '2026-12-07T08:00:00.000Z',
+    },
+    {
+      id: '2026-12-22',
+      date: '2026-12-22',
+      status: 'no-cita',
+      reason: 'Reunión de trabajo',
+      createdByRole: 'yo',
+      createdByName: 'Osito',
+      permissionStatus: 'autorizado',
+      permissionNote: 'Ve tranquila',
+      permissionBy: 'Osita',
+      updatedAt: '2026-12-07T08:00:00.000Z',
+    },
+  ];
+
+  // December 2026 starts on Tuesday -> index 1 in Monday-first grid
+  const cells = buildCalendarMonthGrid(2026, 11, entries, '2026-12-19');
+  assert.equal(cells.length, 35);
+  assert.equal(cells[0].isoDate, '2026-11-30');
+  assert.equal(cells[0].inCurrentMonth, false);
+  assert.equal(cells[1].isoDate, '2026-12-01');
+  assert.equal(cells[1].inCurrentMonth, true);
+
+  const cell19 = cells.find((c) => c.isoDate === '2026-12-19');
+  assert.ok(cell19);
+  assert.equal(cell19.isToday, true);
+  assert.equal(cell19.entry?.status, 'cita');
+
+  const summary = summarizeCalendarMonth(2026, 11, entries);
+  assert.equal(summary.citasCount, 1);
+  assert.equal(summary.noCitasCount, 2);
+  assert.equal(summary.pendingPermissionsCount, 1);
+  assert.equal(summary.authorizedCount, 1);
+  assert.ok(formatSpanishMonthYear(2026, 11).toLowerCase().includes('diciembre'));
+});
+
+test('evaluateCalendarPermissionAccess blocks self-approval and allows partner response', () => {
+  const unsaved = evaluateCalendarPermissionAccess({
+    hasSavedEntry: false,
+    entryAuthorRole: 'yo',
+    responderRole: 'ella',
+  });
+  assert.equal(unsaved.canRespond, false);
+  assert.equal(unsaved.reasonCode, 'unsaved');
+
+  const missingResponder = evaluateCalendarPermissionAccess({
+    hasSavedEntry: true,
+    entryAuthorRole: 'ella',
+    responderRole: null,
+  });
+  assert.equal(missingResponder.canRespond, false);
+  assert.equal(missingResponder.reasonCode, 'missing-responder');
+
+  const selfOsito = evaluateCalendarPermissionAccess({
+    hasSavedEntry: true,
+    entryAuthorRole: 'yo',
+    responderRole: 'yo',
+  });
+  assert.equal(selfOsito.canRespond, false);
+  assert.equal(selfOsito.reasonCode, 'self-blocked');
+  assert.ok(selfOsito.message.includes('Osito'));
+
+  const selfOsita = evaluateCalendarPermissionAccess({
+    hasSavedEntry: true,
+    entryAuthorRole: 'ella',
+    responderRole: 'ella',
+  });
+  assert.equal(selfOsita.canRespond, false);
+  assert.equal(selfOsita.reasonCode, 'self-blocked');
+  assert.ok(selfOsita.message.includes('Osita'));
+
+  const ositoRespondsOsita = evaluateCalendarPermissionAccess({
+    hasSavedEntry: true,
+    entryAuthorRole: 'ella',
+    responderRole: 'yo',
+  });
+  assert.equal(ositoRespondsOsita.canRespond, true);
+  assert.equal(ositoRespondsOsita.reasonCode, 'allowed');
+
+  const ositaRespondsOsito = evaluateCalendarPermissionAccess({
+    hasSavedEntry: true,
+    entryAuthorRole: 'yo',
+    responderRole: 'ella',
+  });
+  assert.equal(ositaRespondsOsito.canRespond, true);
+  assert.equal(ositaRespondsOsito.reasonCode, 'allowed');
 });

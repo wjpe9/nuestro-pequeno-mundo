@@ -74,6 +74,7 @@ export interface MemoryPhoto {
   category: MemoryCategory;
   description: string;
   imageUrl: string;
+  addedBy?: string;
 }
 
 export type ImportantDateCategory = 'aniversario' | 'cumpleanos' | 'especial' | 'hito';
@@ -127,6 +128,25 @@ export interface DateRouletteOption {
   active: boolean;
 }
 
+export type CalendarDayStatus = 'cita' | 'no-cita';
+
+export type CalendarAuthorRole = 'yo' | 'ella';
+
+export type CalendarPermissionStatus = 'pendiente' | 'autorizado' | 'no-autorizado';
+
+export interface CalendarEntry {
+  id: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD
+  status: CalendarDayStatus;
+  reason: string;
+  createdByRole: CalendarAuthorRole;
+  createdByName: string;
+  permissionStatus: CalendarPermissionStatus;
+  permissionNote: string;
+  permissionBy: string;
+  updatedAt: string;
+}
+
 export interface WorldData {
   coupleNames: string;
   partnerName: string;
@@ -143,6 +163,7 @@ export interface WorldData {
   plans: CouplePlan[];
   surpriseMessages: SurpriseMessage[];
   rouletteOptions: DateRouletteOption[];
+  calendarEntries: CalendarEntry[];
   updatedAt: string;
 }
 

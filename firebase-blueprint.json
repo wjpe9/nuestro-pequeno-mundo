@@ -157,6 +157,10 @@
           "type": "string",
           "maxLength": 450000
         },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 80
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -171,6 +175,78 @@
         "category",
         "description",
         "imageUrl",
+        "addedBy",
+        "updatedAt"
+      ]
+    },
+    "CalendarEntry": {
+      "title": "CalendarEntry",
+      "description": "Registro por fecha (YYYY-MM-DD) para marcar citas, no-citas, motivo del día y permiso entre pareja.",
+      "type": "object",
+      "properties": {
+        "worldId": {
+          "type": "string",
+          "enum": ["main"]
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastUpdatedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["cita", "no-cita"]
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "createdByRole": {
+          "type": "string",
+          "enum": ["yo", "ella"]
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "permissionStatus": {
+          "type": "string",
+          "enum": ["pendiente", "autorizado", "no-autorizado"]
+        },
+        "permissionNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "permissionBy": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "worldId",
+        "ownerUid",
+        "lastUpdatedByUid",
+        "date",
+        "status",
+        "reason",
+        "createdByRole",
+        "createdByName",
+        "permissionStatus",
+        "permissionNote",
+        "permissionBy",
         "updatedAt"
       ]
     },
@@ -266,6 +342,10 @@
     "/worlds/{worldId}/memories/{memoryId}": {
       "schema": { "$ref": "#/entities/MemoryPhoto" },
       "description": "Recuerdos fotográficos individuales de la galería."
+    },
+    "/worlds/{worldId}/calendar/{entryId}": {
+      "schema": { "$ref": "#/entities/CalendarEntry" },
+      "description": "Entradas diarias del calendario de citas y no-citas con seguimiento de permisos."
     },
     "/worlds/{worldId}/questions/{questionId}": {
       "schema": { "$ref": "#/entities/GameQuestion" },

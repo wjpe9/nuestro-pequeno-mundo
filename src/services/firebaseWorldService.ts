@@ -1,12 +1,14 @@
 import {
   onAuthStateChanged,
   sendEmailVerification,
+  signInAnonymously,
   signInWithEmailAndPassword,
   signOut,
   type User,
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -22,6 +24,10 @@ import {
 import { DEFAULT_WORLD_DATA } from '../data/defaultSeed';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  CalendarAuthorRole,
+  CalendarDayStatus,
+  CalendarEntry,
+  CalendarPermissionStatus,
   CouplePlan,
   GameQuestion,
   MemoryCategory,
@@ -70,7 +76,7 @@ function stripUndefined<T extends object>(obj: T): T {
 
 async function ensureFreshVerifiedToken(): Promise<void> {
   const current = auth.currentUser;
-  if (!current) return;
+  if (!current || current.isAnonymous) return;
   try {
     const tokenResult = await current.getIdTokenResult();
     if (tokenResult.claims.email_verified !== true) {
@@ -126,6 +132,7 @@ type FirestoreMemoryDoc = Omit<MemoryPhoto, 'id'> & {
   worldId: string;
   ownerUid: string;
   order: number;
+  addedBy?: string;
   updatedAt?: unknown;
 };
 
@@ -136,11 +143,27 @@ type FirestoreQuestionDoc = Omit<GameQuestion, 'id'> & {
   updatedAt?: unknown;
 };
 
+interface FirestoreCalendarDoc {
+  worldId: string;
+  ownerUid: string;
+  lastUpdatedByUid: string;
+  date: string;
+  status: CalendarDayStatus;
+  reason: string;
+  createdByRole: CalendarAuthorRole;
+  createdByName: string;
+  permissionStatus: CalendarPermissionStatus;
+  permissionNote: string;
+  permissionBy: string;
+  updatedAt?: unknown;
+}
+
 function assembleWorldData(
   mainDoc: FirestoreWorldMainDoc,
   catalogDoc: FirestoreCatalogDoc | null,
   memoriesDocs: Array<{ id: string; data: FirestoreMemoryDoc }>,
-  questionsDocs: Array<{ id: string; data: FirestoreQuestionDoc }>
+  questionsDocs: Array<{ id: string; data: FirestoreQuestionDoc }>,
+  calendarDocs: Array<{ id: string; data: FirestoreCalendarDoc }>
 ): WorldData {
   const sortedMemories: MemoryPhoto[] = [...memoriesDocs]
     .sort((a, b) => (a.data.order ?? 0) - (b.data.order ?? 0))
@@ -153,6 +176,7 @@ function assembleWorldData(
         : 'Especial',
       description: entry.data.description,
       imageUrl: entry.data.imageUrl,
+      addedBy: entry.data.addedBy ? entry.data.addedBy : undefined,
     }));
 
   const sortedQuestions: GameQuestion[] = [...questionsDocs]
@@ -167,6 +191,26 @@ function assembleWorldData(
       revealedMessage: entry.data.revealedMessage ?? '',
       revealedImage: entry.data.revealedImage || undefined,
     }));
+
+  const sortedCalendar: CalendarEntry[] = [...calendarDocs]
+    .filter((entry) => /^\d{4}-\d{2}-\d{2}$/.test(entry.data.date || entry.id))
+    .map((entry): CalendarEntry => ({
+      id: entry.id,
+      date: entry.data.date || entry.id,
+      status: entry.data.status === 'no-cita' ? 'no-cita' : 'cita',
+      reason: entry.data.reason ?? '',
+      createdByRole: entry.data.createdByRole === 'yo' ? 'yo' : 'ella',
+      createdByName: entry.data.createdByName || 'Pareja',
+      permissionStatus:
+        entry.data.permissionStatus === 'autorizado' ||
+        entry.data.permissionStatus === 'no-autorizado'
+          ? entry.data.permissionStatus
+          : 'pendiente',
+      permissionNote: entry.data.permissionNote ?? '',
+      permissionBy: entry.data.permissionBy ?? '',
+      updatedAt: toIsoTimestamp(entry.data.updatedAt, DEFAULT_WORLD_DATA.updatedAt),
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   return {
     coupleNames: mainDoc.coupleNames || DEFAULT_WORLD_DATA.coupleNames,
@@ -197,6 +241,7 @@ function assembleWorldData(
       catalogDoc?.surpriseMessages ?? structuredClone(DEFAULT_WORLD_DATA.surpriseMessages),
     rouletteOptions:
       catalogDoc?.rouletteOptions ?? structuredClone(DEFAULT_WORLD_DATA.rouletteOptions),
+    calendarEntries: sortedCalendar,
     updatedAt: toIsoTimestamp(mainDoc.updatedAt, DEFAULT_WORLD_DATA.updatedAt),
   };
 }
@@ -225,6 +270,11 @@ export async function fetchWorldFromFirestore(): Promise<WorldData | null> {
     where('worldId', '==', WORLD_DOC_ID),
     limit(50)
   );
+  const calendarQuery = query(
+    collection(db, 'worlds', WORLD_DOC_ID, 'calendar'),
+    where('worldId', '==', WORLD_DOC_ID),
+    limit(120)
+  );
 
   let catalogSnap;
   try {
@@ -247,11 +297,19 @@ export async function fetchWorldFromFirestore(): Promise<WorldData | null> {
     handleFirestoreError(error, OperationType.LIST, `worlds/${WORLD_DOC_ID}/questions`);
   }
 
+  let calendarSnap;
+  try {
+    calendarSnap = await getDocs(calendarQuery);
+  } catch {
+    calendarSnap = null;
+  }
+
   return assembleWorldData(
     mainSnap.data() as FirestoreWorldMainDoc,
     catalogSnap.exists() ? (catalogSnap.data() as FirestoreCatalogDoc) : null,
     memoriesSnap.docs.map((d) => ({ id: d.id, data: d.data() as FirestoreMemoryDoc })),
-    questionsSnap.docs.map((d) => ({ id: d.id, data: d.data() as FirestoreQuestionDoc }))
+    questionsSnap.docs.map((d) => ({ id: d.id, data: d.data() as FirestoreQuestionDoc })),
+    calendarSnap ? calendarSnap.docs.map((d) => ({ id: d.id, data: d.data() as FirestoreCalendarDoc })) : []
   );
 }
 
@@ -262,10 +320,11 @@ export function subscribeWorldFromFirestore(
   let catalogDoc: FirestoreCatalogDoc | null = null;
   let memoriesDocs: Array<{ id: string; data: FirestoreMemoryDoc }> = [];
   let questionsDocs: Array<{ id: string; data: FirestoreQuestionDoc }> = [];
+  let calendarDocs: Array<{ id: string; data: FirestoreCalendarDoc }> = [];
 
   const emitIfReady = () => {
     if (!mainDoc) return;
-    onWorldUpdate(assembleWorldData(mainDoc, catalogDoc, memoriesDocs, questionsDocs));
+    onWorldUpdate(assembleWorldData(mainDoc, catalogDoc, memoriesDocs, questionsDocs, calendarDocs));
   };
 
   const unsubMain = onSnapshot(
@@ -332,12 +391,175 @@ export function subscribeWorldFromFirestore(
     }
   );
 
+  const calendarQuery = query(
+    collection(db, 'worlds', WORLD_DOC_ID, 'calendar'),
+    where('worldId', '==', WORLD_DOC_ID),
+    limit(120)
+  );
+  const unsubCalendar = onSnapshot(
+    calendarQuery,
+    (snap) => {
+      calendarDocs = snap.docs.map((d) => ({
+        id: d.id,
+        data: d.data() as FirestoreCalendarDoc,
+      }));
+      emitIfReady();
+    },
+    () => {
+      // Si las reglas aún no se han desplegado en Firebase, mantener lista vacía sin romper el resto
+      calendarDocs = [];
+    }
+  );
+
   return () => {
     unsubMain();
     unsubCatalog();
     unsubMemories();
     unsubQuestions();
+    unsubCalendar();
   };
+}
+
+export interface PartnerSessionResult {
+  ok: boolean;
+  uid?: string;
+  needsAnonymousSetup?: boolean;
+  error?: string;
+}
+
+export async function ensurePartnerOrAdminSession(): Promise<PartnerSessionResult> {
+  if (auth.currentUser) {
+    return { ok: true, uid: auth.currentUser.uid };
+  }
+  try {
+    const cred = await signInAnonymously(auth);
+    return { ok: true, uid: cred.user.uid };
+  } catch (error: unknown) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: string }).code)
+        : '';
+    if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+      return {
+        ok: false,
+        needsAnonymousSetup: true,
+        error:
+          'Activa el proveedor "Anónimo" en Firebase Console → Authentication → Sign-in method para que ella pueda subir recuerdos y editar el calendario en la nube sin iniciar sesión.',
+      };
+    }
+    return {
+      ok: false,
+      error: 'No se pudo iniciar la sincronización automática con la nube.',
+    };
+  }
+}
+
+export async function addMemoryToFirestore(
+  memory: MemoryPhoto,
+  uid: string,
+  orderIndex: number
+): Promise<void> {
+  const mainRef = doc(db, 'worlds', WORLD_DOC_ID);
+  const mainSnap = await getDoc(mainRef);
+  if (!mainSnap.exists()) {
+    throw new Error(
+      'Falta guardar el mundo una primera vez desde "Acceso privado" con tu cuenta administradora para activar la nube.'
+    );
+  }
+
+  const docId = sanitizeDocId(memory.id, 'mem', orderIndex);
+  const category = VALID_MEMORY_CATEGORIES.includes(memory.category) ? memory.category : 'Especial';
+
+  try {
+    await setDoc(doc(db, 'worlds', WORLD_DOC_ID, 'memories', docId), {
+      worldId: WORLD_DOC_ID,
+      ownerUid: uid,
+      order: Math.max(0, Math.min(100000, Math.round(orderIndex))),
+      title: clampRequiredString(memory.title, 140, 'Recuerdo'),
+      date: clampString(memory.date, 40, ''),
+      category,
+      description: clampString(memory.description, 1200, ''),
+      imageUrl: clampString(memory.imageUrl, 450000, ''),
+      addedBy: clampString(memory.addedBy, 80, ''),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `worlds/${WORLD_DOC_ID}/memories/${docId}`);
+  }
+}
+
+export async function upsertCalendarEntryInFirestore(
+  entry: CalendarEntry,
+  uid: string
+): Promise<void> {
+  const dateId = clampDateString(entry.date);
+  if (!dateId) {
+    throw new Error('Fecha inválida para el calendario.');
+  }
+
+  const mainSnap = await getDoc(doc(db, 'worlds', WORLD_DOC_ID));
+  if (!mainSnap.exists()) {
+    throw new Error(
+      'Falta guardar el mundo una primera vez desde "Acceso privado" con tu cuenta administradora para activar la nube.'
+    );
+  }
+
+  const entryRef = doc(db, 'worlds', WORLD_DOC_ID, 'calendar', dateId);
+  const existingSnap = await getDoc(entryRef);
+
+  const normalizedStatus: CalendarDayStatus = entry.status === 'no-cita' ? 'no-cita' : 'cita';
+  const normalizedRole: CalendarAuthorRole = entry.createdByRole === 'yo' ? 'yo' : 'ella';
+  const normalizedPerm: CalendarPermissionStatus =
+    entry.permissionStatus === 'autorizado' || entry.permissionStatus === 'no-autorizado'
+      ? entry.permissionStatus
+      : 'pendiente';
+
+  try {
+    if (!existingSnap.exists()) {
+      await setDoc(entryRef, {
+        worldId: WORLD_DOC_ID,
+        ownerUid: uid,
+        lastUpdatedByUid: uid,
+        date: dateId,
+        status: normalizedStatus,
+        reason: clampString(entry.reason, 800, ''),
+        createdByRole: normalizedRole,
+        createdByName: clampRequiredString(entry.createdByName, 80, 'Pareja'),
+        permissionStatus: normalizedPerm,
+        permissionNote: clampString(entry.permissionNote, 400, ''),
+        permissionBy: clampString(entry.permissionBy, 80, ''),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(entryRef, {
+        status: normalizedStatus,
+        reason: clampString(entry.reason, 800, ''),
+        createdByRole: normalizedRole,
+        createdByName: clampRequiredString(entry.createdByName, 80, 'Pareja'),
+        permissionStatus: normalizedPerm,
+        permissionNote: clampString(entry.permissionNote, 400, ''),
+        permissionBy: clampString(entry.permissionBy, 80, ''),
+        lastUpdatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      existingSnap.exists() ? OperationType.UPDATE : OperationType.CREATE,
+      `worlds/${WORLD_DOC_ID}/calendar/${dateId}`
+    );
+  }
+}
+
+export async function deleteCalendarEntryInFirestore(dateId: string): Promise<void> {
+  const cleanDate = clampDateString(dateId);
+  if (!cleanDate) return;
+  try {
+    await deleteDoc(doc(db, 'worlds', WORLD_DOC_ID, 'calendar', cleanDate));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `worlds/${WORLD_DOC_ID}/calendar/${cleanDate}`);
+  }
 }
 
 export async function saveWorldToFirestore(data: WorldData, ownerUid: string): Promise<void> {
@@ -429,6 +651,7 @@ export async function saveWorldToFirestore(data: WorldData, ownerUid: string): P
       category,
       description: clampString(mem.description, 1200, ''),
       imageUrl: clampString(mem.imageUrl, 450000, ''),
+      addedBy: clampString(mem.addedBy, 80, ''),
       updatedAt: serverTimestamp(),
     });
   });
@@ -499,7 +722,7 @@ export async function updatePlansInFirestore(
 }
 
 export async function isAuthorizedAdminUser(user: User | null): Promise<boolean> {
-  if (!user || !user.emailVerified) return false;
+  if (!user || user.isAnonymous || !user.emailVerified) return false;
   if (user.email === ALLOWED_ADMIN_EMAIL) return true;
   try {
     const adminSnap = await getDoc(doc(db, 'admins', user.uid));
@@ -611,7 +834,6 @@ export async function refreshAdminVerification(): Promise<AdminSignInResult> {
         error: 'Todavía aparece sin confirmar. Abre el enlace en tu correo (revisa Spam) y vuelve a pulsar este botón.',
       };
     }
-    // Refrescar el JWT para que el claim email_verified=true llegue a Firestore Rules al instante
     await refreshed.getIdToken(true);
     const allowed = await isAuthorizedAdminUser(refreshed);
     if (!allowed) {
